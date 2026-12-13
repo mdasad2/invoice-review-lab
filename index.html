@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Invoice Review Lab</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f6f8;color:#172a34;font:15px/1.5 system-ui,sans-serif}
+header{background:#10332f;color:white}main,.bar{width:min(1180px,93%);margin:auto}
+.bar,.row,.actions{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.bar{min-height:72px;padding:12px 0}.brand{font-size:20px;font-weight:700;letter-spacing:-.7px}
+.logo{font-size:18px;background:#c5f98d;color:#10332f;border-radius:8px;padding:5px 9px;margin-right:10px}
+header a{color:#d2eee4;text-decoration:none}h1{font-size:clamp(29px,4vw,42px);margin:32px 0 0;letter-spacing:-1.6px;line-height:1.25}
+p,small{color:#586b74}p{margin:7px 0 18px}button,a.btn,input,textarea,select{font:inherit;border-radius:9px;border:1px solid #ced9dd;padding:10px 15px;color:inherit;background:white}
+button,a.btn{cursor:pointer;font-weight:600;text-decoration:none}button:hover,a.btn:hover{border-color:#117865}
+.primary{background:#126951;color:white;border-color:#126951}button:disabled{opacity:.45;cursor:not-allowed}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin:20px 0}
+.card,.stats div,dialog{background:white;border:1px solid #dde5e7;border-radius:16px;padding:22px}
+.stats div{color:#5c6e76}.stats b{display:block;color:#172a34;font-size:27px;margin-top:4px}
+.grid{display:grid;grid-template-columns:1.05fr 1fr;gap:18px;align-items:start}
+h2{font-size:19px;letter-spacing:-.5px;margin:0 0 14px}.tag{display:inline-block;border-radius:6px;font-size:12px;background:#edf1f3;padding:4px 9px;color:#50636b;font-weight:600}
+.green{background:#e0f6e9;color:#13654a}.amber{background:#fff0d8;color:#84430c}
+.item{display:flex;justify-content:space-between;text-align:left;align-items:center;border:1px solid transparent;border-top-color:#e7ebed;border-radius:0;padding:16px 12px;width:100%;gap:6px}
+.item.selected{background:#eef9f4;border:1px solid #8bbcac;border-radius:10px}
+.item span:last-child{text-align:right}small{font-size:13px;font-weight:400;display:block;margin-top:4px}
+hr{border:0;border-top:1px solid #e3e9eb;margin:19px 0}blockquote{margin:14px 0;background:#f6f8fa;padding:14px;border-left:3px solid #72ad9e;font:14px/1.65 monospace;white-space:pre-wrap}
+label{display:block;font-weight:600;margin:14px 0 6px}textarea,input{width:100%;font-weight:400;margin:5px 0}
+dialog{width:min(540px,95%);max-height:90vh;color:inherit}dialog::backdrop{background:#082d32aa}
+footer{padding:20px 0 45px;color:#63777c;font-size:13px}.item,blockquote,.card{overflow-wrap:anywhere;min-width:0}
+#notice,#err{color:#943f0a}#notice:not(:empty){padding:10px 0}#activity{margin:15px 0 0}
+@media(max-width:850px){.grid{grid-template-columns:1fr}.stats{grid-template-columns:1fr 1fr}.card,.stats div{padding:14px}.stats b{font-size:22px}}
+</style></head>
+<body>
+<header><div class="bar"><div class="brand"><span class="logo">✓</span>Invoice Review Lab</div>
+<div class="actions"><a href="/docs">API docs ↗</a><span class="tag green" id="mode">Local workspace</span></div></div></header>
+<main>
+<div class="row"><div><h1>Review inbox</h1><p>Check the source, match the order and record your decision.</p></div>
+<div class="actions"><a class="btn" href="/api/export.csv">Export approved ↓</a><button class="primary" onclick="openForm()">+ Import invoice</button></div></div>
+<div id="notice" role="alert"></div><div class="stats" id="stats"></div>
+<div class="grid">
+<div class="card"><div class="row"><h2>Invoices</h2><select id="filter" aria-label="Filter invoices" onchange="pick(null)"><option value="">All invoices</option><option>Exceptions</option><option>Pending</option><option>Approved</option><option>Rejected</option></select></div>
+<div id="list"></div><hr><details><summary>Reference purchase orders</summary><div id="orders"></div></details></div>
+<div class="card" id="detail"></div>
+</div>
+<footer>Local demo · Fictional purchase orders · USD only · No payments are made</footer>
+</main>
+<dialog id="modal"><form id="form">
+<div class="row"><h2>Import invoice</h2><button type="button" onclick="el('modal').close()">Close</button></div>
+<p>Use fictional data only. Select a searchable PDF or paste one invoice below.</p>
+<label>File (optional)<input type="file" id="file" accept=".pdf,.txt"></label>
+<label>Invoice text<textarea id="source" rows="5"></textarea></label>
+<small>A chosen file takes priority over pasted text. Up to 2 MB and five PDF pages.</small>
+<label><input id="ai" type="checkbox" style="width:auto"> Use local AI for line selection</label>
+<small id="hint"></small><p role="alert" id="err"></p>
+<button class="primary" id="send">Import for review</button>
+</form></dialog>
+<script>
+const el=id=>document.getElementById(id);
+const fmt=c=>(c/100).toLocaleString('en-US',{style:'currency',currency:'USD'});
+const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+let rows=[],active=null;
+const example=(s,n,p,v)=>['Supplier: '+s,'Invoice: '+n,'PO: '+p,'Total: '+v].join('\n');
+const sample=example('Kite Paper','KP-118','PO-204','1250.00');
+async function api(path,options){
+ const res=await fetch('/api/invoices'+path,options);
+ const data=await res.json();
+ if(!res.ok)throw Error(typeof data.detail==='string'?data.detail:'Please check the input.');
+ return data;
+}
+function warn(e){el('notice').textContent=e.message}
+async function refresh(id=active){
+ const data=await api('');
+ rows=data.items;
+ el('orders').innerHTML=Object.entries(data.orders).map(([key,[s,v]])=>'<p>'+key+' · '+esc(s)+' · '+fmt(v)+'</p>').join('');
+ el('mode').textContent=data.ai?'Local AI available':'Local rules';
+ el('ai').disabled=!data.ai;
+ el('hint').textContent=data.ai?'Only the local Ollama endpoint is used.':'Optional. Start with OLLAMA_MODEL to enable.';
+ const approved=rows.filter(r=>r.status==='approved');
+ const metrics=[['Imported',rows.length],['Awaiting review',rows.filter(r=>r.status==='pending').length],
+ ['Open exceptions',rows.filter(r=>r.status==='pending'&&r.flags.length).length],
+ ['Approved value',fmt(approved.reduce((v,r)=>v+r.cents,0))]];
+ el('stats').innerHTML=metrics.map(([k,v])=>'<div>'+k+'<b>'+v+'</b></div>').join('');
+ pick(id);
+}
+function badge(r){
+ const pending=r.status==='pending',bad=r.flags.length>0;
+ const label=pending?(bad?r.flags.join(' · '):'Ready to review'):r.status;
+ return '<span class="tag '+(pending&&bad?'amber':r.status==='rejected'?'':'green')+'">'+esc(label)+'</span>';
+}
+function pick(id){
+ const filter=el('filter').value.toLowerCase();
+ const shown=rows.filter(r=>!filter||r.status===filter||(filter==='exceptions'&&r.flags.length&&r.status==='pending'));
+ const r=shown.find(x=>x.id===id)||shown[0];active=r?.id;
+ el('list').innerHTML=shown.map(x=>'<button class="item '+(x.id===active?'selected':'')+'" onclick="pick('+x.id+')"><span>'+esc(x.supplier)+'<small>'+esc(x.invoice)+' · '+esc(x.po)+'</small></span><span>'+fmt(x.cents)+'<small>'+badge(x)+'</small></span></button>').join('')||'<p>No invoices in this view.</p>';
+ const pane=el('detail');
+ if(!r){
+ pane.innerHTML=rows.length?'<h2>Try another filter</h2>':'<h2>Try a sample review</h2><p>Load four fictional invoices. Spot a duplicate, compare totals and approve the clean records.</p><button class="primary" id="load" onclick="seed()">Load four examples</button>';
+ return;
+ }
+ const expected=r.order?esc(r.order[0])+' · '+fmt(r.order[1]):'No matching order';
+ pane.innerHTML='<div class="row"><h2>'+esc(r.invoice)+'</h2>'+badge(r)+'</div><small>Source lines · '+esc(r.history[0].note)+'</small><blockquote>'+esc(Object.values(r.evidence).join('\n'))+'</blockquote><div class="row"><b>Expected</b><span>'+expected+'</span></div><div class="row"><b>Received</b><span>'+esc(r.supplier)+' · '+fmt(r.cents)+'</span></div>'+
+ (r.flags.length?'<p class="tag amber">'+esc(r.flags.join(' · '))+' — Reject and import corrected data.</p>':'')+
+ (r.status==='pending'?'<hr><label for="note">Review note</label><input id="note" maxlength="240" placeholder="Explain your decision"><div class="actions"><button onclick="decide(false)">Reject</button><button class="primary" onclick="decide(true)" '+(r.flags.length?'disabled':'')+'>Approve for export</button></div>':'')+
+ '<hr><b>Activity</b>'+r.history.map(e=>'<small>'+esc(e.logged)+' UTC · '+esc(e.action)+' · '+esc(e.note)+'</small>').join('');
+}
+async function seed(){
+ el('load').disabled=true;
+ try{
+ for(const body of [sample,sample,example('Juniper Works','JW-103','PO-206','975.00'),example('Cedar Print','CP-502','PO-205','518.00')])await api('',{method:'POST',body});
+ }catch(e){warn(e)}await refresh();
+}
+async function decide(ok){
+ const note=el('note').value.trim();
+ if(!note){el('note').focus();warn(Error('Add a review note before deciding.'));return}
+ try{await api('/'+active+'/decision',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:ok?'approved':'rejected',note})});el('notice').textContent='';await refresh()}catch(e){warn(e)}
+}
+function openForm(){
+ el('form').reset();el('source').value=sample;el('err').textContent='';el('modal').showModal();
+}
+el('form').onsubmit=async e=>{
+ e.preventDefault();el('send').disabled=true;
+ try{
+ const body=el('file').files[0]||el('source').value;
+ const data=await api('?ai='+el('ai').checked,{method:'POST',body});
+ el('modal').close();el('filter').value='';el('notice').textContent='';await refresh(data.id);
+ }catch(e){el('err').textContent=e.message}finally{el('send').disabled=false}
+};
+refresh().catch(warn);
+</script></body></html>
